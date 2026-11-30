@@ -1,0 +1,92 @@
+//! ストレージパス解決・出力キー生成・NFS 向けアトミック配置。
+
+use anyhow::{Context, Result, bail};
+use std::path::{Component, Path, PathBuf};
+use tokio::fs;
+
+/// 論理ストレージキーを物理パスへ解決する。
+///
+/// 絶対パスや `..` を含む不正キーを拒否し、指定ルート配下へのアクセスのみ許可する。
+pub fn storage_path(root: &Path, key: &str) -> Result<PathBuf> {
+    let relative = Path::new(key);
+    if key.is_empty()
+        || relative.is_absolute()
+        || relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        bail!("invalid storage key: {key}");
+    }
+    Ok(root.join(relative))
+}
+
+/// 原本キー (`{familyId}/original/{mediaId}.{ext}`) から変換済み出力キーを生成する。
+pub fn derived_key(original: &str, directory: &str, extension: &str) -> Result<String> {
+    let parts: Vec<_> = original.split('/').collect();
+    if parts.len() != 3
+        || parts[1] != "original"
+        || parts
+            .iter()
+            .any(|part| part.is_empty() || *part == "." || *part == "..")
+    {
+        bail!("invalid original key: {original}");
+    }
+
+    Ok(
+        Path::new(&format!("{}/{}/{}", parts[0], directory, parts[2]))
+            .with_extension(extension)
+            .to_string_lossy()
+            .into_owned(),
+    )
+}
+
+/// 変換済みファイルを `.writing` 一時ファイルへ書き出し、`fsync` 後にリネーム配置する。
+///
+/// NFS 経由の書き込み途中で障害が発生しても、不完全なファイルが公開名で残らないようにする。
+pub async fn copy_atomically(source: &Path, target: &Path) -> Result<()> {
+    let parent = target
+        .parent()
+        .context("storage target has no parent directory")?;
+    let file_name = target
+        .file_name()
+        .context("storage target has no file name")?;
+
+    fs::create_dir_all(parent).await?;
+
+    let temporary = target.with_file_name(format!("{}.writing", file_name.to_string_lossy()));
+    let result = async {
+        fs::copy(source, &temporary).await?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&temporary)
+            .await?
+            .sync_all()
+            .await?;
+        fs::rename(&temporary, target).await?;
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+
+    if result.is_err() {
+        fs::remove_file(&temporary).await.ok();
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_and_builds_storage_keys() {
+        assert_eq!(
+            derived_key("family/original/id.HEIC", "processed", "live.mp4").unwrap(),
+            "family/processed/id.live.mp4"
+        );
+        assert!(derived_key("../original/id.jpg", "processed", "jpg").is_err());
+        assert!(derived_key("family/live/id.mov", "processed", "mp4").is_err());
+        assert!(storage_path(Path::new("/storage"), "../secret").is_err());
+        assert!(storage_path(Path::new("/storage"), "/secret").is_err());
+        assert!(storage_path(Path::new("/storage"), "").is_err());
+    }
+}

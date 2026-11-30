@@ -1,0 +1,27 @@
+# Local credentials (publish only configuration examples)
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.jks
+
+# Build outputs and logs
+target/
+*.log
+
+# Local media and database data
+storage/
+derived-storage/
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+
+# macOS metadata
+.DS_Store
+._*

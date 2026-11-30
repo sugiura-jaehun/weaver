@@ -1,0 +1,36 @@
+# macOS / Docker Desktop: SSD bind mount + direct NFS volume from Debian hata.
+services:
+  weaver:
+    build: .
+    restart: unless-stopped
+    init: true
+    mem_limit: ${WEAVER_MEMORY_LIMIT:-2g}
+    cpus: ${WEAVER_CPUS:-2.0}
+    pids_limit: 256
+    user: "${STORAGE_UID:-1000}:${STORAGE_GID:-1000}"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL pointing to hata}
+      ORIGINAL_STORAGE_ROOT: /storage
+      DERIVED_STORAGE_ROOT: /derived
+      CONVERSION_TIMEOUT_SECONDS: ${CONVERSION_TIMEOUT_SECONDS:-1800}
+      MAGICK_MEMORY_LIMIT: 256MiB
+      MAGICK_MAP_LIMIT: 512MiB
+      MAGICK_DISK_LIMIT: 1GiB
+      MAGICK_THREAD_LIMIT: 2
+    volumes:
+      - type: bind
+        source: ${ORIGINAL_STORAGE_HOST_PATH:?Set weaver SSD path}
+        target: /storage
+        read_only: true
+        bind: { create_host_path: false }
+      - type: volume
+        source: hata_derived
+        target: /derived
+        volume: { nocopy: true }
+volumes:
+  hata_derived:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: "addr=${HATA_NFS_HOST:?Set Debian LAN IP},nfsvers=4,proto=tcp,rw,hard"
+      device: ":${HATA_NFS_EXPORT:?Set Debian export path}"
