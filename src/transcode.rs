@@ -146,8 +146,10 @@ async fn convert_video(input: &Path, output: &Path, timeout: Duration) -> Result
             &input_path,
             "-map",
             "0:v:0",
+            // iPhone 動画の 2 本目に入る空間オーディオ (apac) など未対応コーデックを除外し、
+            // 先頭の互換音声トラックのみを任意マップする。
             "-map",
-            "0:a?",
+            "0:a:0?",
             // H.264 / yuv420p は偶数解像度を要求するため端数を切り捨てる。
             "-vf",
             "scale=trunc(iw/2)*2:trunc(ih/2)*2",
