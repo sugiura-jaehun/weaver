@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: weaver-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    name: Rust 単体・実変換テスト & リリースビルド
+    runs-on: ubuntu-latest
+    steps:
+      - name: リポジトリをチェックアウト
+        uses: actions/checkout@v4
+
+      - name: テスト用 Docker イメージをビルド
+        run: docker build --target test -t tsumugi-weaver-media-test .
+
+      - name: cargo test（FFmpeg / ImageMagick / libheif 実変換含む）を実行
+        run: docker run --rm tsumugi-weaver-media-test
+
+      - name: 本番用リリース Docker イメージのビルドを検証
+        run: docker build -t tsumugi-weaver-release .

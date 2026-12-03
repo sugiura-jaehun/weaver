@@ -17,5 +17,6 @@
 - コンパイル警告（unused import / dead_code 等）が出ていないか。
 
 ## 4. テストと互換性
+- 各モジュールのテストケース（日本語コメント）を人間が読み、仕様どおりの振る舞いが漏れなく定義されているか確認すること。
 - `CLAIM_NEXT_JOB_SQL` の先頭が `SELECT id, kind,` のままで、`tsumugi/tests/recovery.sh` を壊さないか。
 - Docker テストターゲット（`cargo test --locked`）が通過すること。可能であれば `tsumugi/compose.test.yml` の結合テストと `recovery.sh` も通すこと。

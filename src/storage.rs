@@ -76,17 +76,48 @@ pub async fn copy_atomically(source: &Path, target: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
 
+    /// 正常なキー変換とパストラバーサル・許可外カテゴリの拒否を確認する。
     #[test]
     fn validates_and_builds_storage_keys() {
         assert_eq!(
             derived_key("family/original/id.HEIC", "processed", "live.mp4").unwrap(),
             "family/processed/id.live.mp4"
         );
+        assert_eq!(
+            derived_key("family/original/id.PNG", "thumbnails", "jpg").unwrap(),
+            "family/thumbnails/id.jpg"
+        );
         assert!(derived_key("../original/id.jpg", "processed", "jpg").is_err());
         assert!(derived_key("family/live/id.mov", "processed", "mp4").is_err());
+        assert!(derived_key("family/original", "processed", "jpg").is_err());
         assert!(storage_path(Path::new("/storage"), "../secret").is_err());
         assert!(storage_path(Path::new("/storage"), "/secret").is_err());
+        assert!(storage_path(Path::new("/storage"), "./secret").is_err());
         assert!(storage_path(Path::new("/storage"), "").is_err());
+    }
+
+    /// アトミック配置が親ディレクトリを作成して配置し、一時ファイル (.writing) を残さないことを確認する。
+    #[tokio::test]
+    async fn copies_atomically_and_cleans_up_on_error() -> Result<()> {
+        let base = env::temp_dir().join(format!("weaver-storage-test-{}", std::process::id()));
+        let source = base.join("src.jpg");
+        let target = base.join("nested/dir/out.jpg");
+        fs::create_dir_all(&base).await?;
+        fs::write(&source, b"converted-image-bytes").await?;
+
+        copy_atomically(&source, &target).await?;
+        assert_eq!(fs::read(&target).await?, b"converted-image-bytes");
+        assert!(!base.join("nested/dir/out.jpg.writing").exists());
+
+        // 存在しないソースからのコピーは失敗し、出力先・一時ファイルともに残らない
+        let failed_target = base.join("nested/dir/failed.jpg");
+        assert!(copy_atomically(&base.join("missing.jpg"), &failed_target).await.is_err());
+        assert!(!failed_target.exists());
+        assert!(!base.join("nested/dir/failed.jpg.writing").exists());
+
+        fs::remove_dir_all(base).await?;
+        Ok(())
     }
 }

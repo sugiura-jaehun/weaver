@@ -134,3 +134,17 @@ pub async fn process_next_job(pool: &PgPool, config: &Config) -> Result<()> {
     tx.commit().await?;
     conversion_result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// tsumugi/tests/recovery.sh が pg_stat_activity 上で監視するクエリ先頭プレフィックスを維持していることを確認する。
+    #[test]
+    fn preserves_recovery_test_sql_prefix_and_retry_constants() {
+        assert!(CLAIM_NEXT_JOB_SQL.starts_with("SELECT id, kind,"));
+        assert!(CLAIM_NEXT_JOB_SQL.contains("FOR UPDATE SKIP LOCKED"));
+        assert_eq!(MAX_CONVERSION_ATTEMPTS, 3);
+        assert!(HEARTBEAT_INTERVAL < Duration::from_secs(45));
+    }
+}

@@ -224,12 +224,103 @@ mod tests {
     use crate::config::DEFAULT_CONVERSION_TIMEOUT_SECS;
     use std::env;
 
+    /// MediaKind の文字列パースが image / video のみ許可することを確認する。
+    #[test]
+    fn parses_media_kind_strictly() {
+        assert_eq!(MediaKind::try_from("image").unwrap(), MediaKind::Image);
+        assert_eq!(MediaKind::try_from("video").unwrap(), MediaKind::Video);
+        assert!(MediaKind::try_from("audio").is_err());
+        assert!(MediaKind::try_from("").is_err());
+    }
+
+    /// 変換コマンドがタイムアウト超過時にエラーを返して中断されることを確認する。
     #[tokio::test]
     async fn command_timeout() {
         let error = run_timed("sleep", &["5"], Duration::from_millis(20))
             .await
             .unwrap_err();
         assert!(error.to_string().contains("timed out"));
+    }
+
+    /// 複数の音声トラックを持つ動画でも先頭トラック (-map 0:a:0?) のみを取り込んで変換できることを確認する。
+    #[tokio::test]
+    async fn converts_video_with_multiple_audio_streams_using_first_track() -> Result<()> {
+        let timeout = Duration::from_secs(DEFAULT_CONVERSION_TIMEOUT_SECS);
+        let base = env::temp_dir().join(format!("weaver-multi-audio-test-{}", std::process::id()));
+        let originals = base.join("originals");
+        let derived = base.join("derived");
+        let work = base.join("work");
+
+        fs::create_dir_all(originals.join("family/original")).await?;
+        fs::create_dir_all(&derived).await?;
+        fs::create_dir_all(&work).await?;
+
+        let input = originals.join("family/original/multi.mov");
+        run_ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=green:s=321x181:d=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=880:duration=1",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-map",
+                "2:a:0",
+                "-c:v",
+                "libx264",
+                "-c:a",
+                "aac",
+                "-shortest",
+                &input.to_string_lossy(),
+            ],
+            timeout,
+        )
+        .await?;
+
+        let media = Media {
+            kind: MediaKind::Video,
+            original_key: "family/original/multi.mov".into(),
+            paired_video_key: None,
+        };
+        let result = convert_media(&originals, &derived, &work, &media, timeout).await?;
+        let output_path = derived.join(&result.processed);
+        assert!(fs::metadata(&output_path).await?.len() > 0);
+
+        // 出力 MP4 の音声トラックが 1 本に正規化されていることを ffprobe で検証する
+        let probe = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "a",
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "csv=p=0",
+                &output_path.to_string_lossy(),
+            ])
+            .output()
+            .await?;
+        assert!(probe.status.success());
+        let probe_stdout = String::from_utf8_lossy(&probe.stdout);
+        let audio_streams: Vec<_> = probe_stdout
+            .lines()
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert_eq!(audio_streams, vec!["aac"]);
+
+        fs::remove_dir_all(base).await?;
+        Ok(())
     }
 
     // Docker テストターゲット上で本番と同じ ImageMagick / libheif / FFmpeg を使って検証する。
