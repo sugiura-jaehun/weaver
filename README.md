@@ -110,7 +110,7 @@ NFS サーバーやエクスポート先を変更しても、既存の Docker �
 
 ## キューと状態管理
 
-PostgreSQL の `media` テーブルが永続キューです。1秒間隔で処理待ちを探し、`FOR UPDATE SKIP LOCKED` により処理対象を確保します。Redisリストは使いません。旧キューに残った通知は不要で、既存の `processing` レコードも自動回収します。更新時は旧weaverを停止し、hataのマイグレーションを適用してから新weaverを起動してください。
+PostgreSQL の `media` テーブルが永続キューです。待機中は1秒間隔で処理待ちを探し、ジョブがある間はスリープを挟まず連続処理します（`FOR UPDATE SKIP LOCKED` により処理対象を確保）。`SIGTERM` / `SIGINT`（`docker compose stop weaver`）受信時は実行中のジョブ完了・コミットを待ってから安全に停止します。Redisリストは使いません。旧キューに残った通知は不要で、既存の `processing` レコードも自動回収します。更新時は旧weaverを停止し、hataのマイグレーションを適用してから新weaverを起動してください。
 
 DB の `status` が `processing` のレコードだけを処理します。変換エラーは5秒後に再試行し、3回失敗すると `failed`、保存完了は `ready` に更新し、次のキーを記録します。
 

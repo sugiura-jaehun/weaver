@@ -7,6 +7,7 @@
 | 作業内容 | 最初に読むファイル |
 |---|---|
 | すべての作業（必読） | [`guideline/overview.md`](./guideline/overview.md) |
+| AI コーディング時の原則・不変条件・禁止事項（必読） | [`guideline/ai-coding.md`](./guideline/ai-coding.md) |
 | Rust 実装・メディア変換・ストレージ・キュー処理 | [`guideline/rust.md`](./guideline/rust.md) |
 | コードレビュー・リファクタリング・PR 前の最終確認 | [`guideline/review.md`](./guideline/review.md) |
 
