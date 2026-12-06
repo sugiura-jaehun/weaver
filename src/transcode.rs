@@ -1,6 +1,6 @@
 //! 写真・動画・Live Photo のメディア変換パイプライン。
 
-use crate::storage::{copy_atomically, derived_key, storage_path};
+use crate::storage::{copy_atomically, derived_key, storage_path, validate_paired_video_key};
 use anyhow::{Context, Result, bail};
 use std::{path::Path, time::Duration};
 use tokio::{fs, process::Command};
@@ -74,7 +74,11 @@ pub async fn convert_media(
         if is_video {
             bail!("only images may have a paired video");
         }
+        validate_paired_video_key(&media.original_key, key)?;
         let paired_input = storage_path(original_root, key)?;
+        fs::metadata(&paired_input)
+            .await
+            .context("paired video file is missing")?;
         convert_video(&paired_input, &paired_output, timeout).await?;
         Some(derived_key(&media.original_key, "processed", "live.mp4")?)
     } else {

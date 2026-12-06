@@ -40,6 +40,26 @@ pub fn derived_key(original: &str, directory: &str, extension: &str) -> Result<S
     )
 }
 
+/// Live Photo のペア動画キーが原本キーと同一家族かつ `live` カテゴリであることを検証する。
+pub fn validate_paired_video_key(original_key: &str, paired_key: &str) -> Result<()> {
+    let original_parts: Vec<_> = original_key.split('/').collect();
+    let paired_parts: Vec<_> = paired_key.split('/').collect();
+
+    if original_parts.len() != 3
+        || original_parts[1] != "original"
+        || paired_parts.len() != 3
+        || paired_parts[1] != "live"
+        || paired_parts[0] != original_parts[0]
+        || paired_parts
+            .iter()
+            .any(|part| part.is_empty() || *part == "." || *part == "..")
+    {
+        bail!("invalid paired video key: {paired_key}");
+    }
+
+    Ok(())
+}
+
 /// 変換済みファイルを `.writing` 一時ファイルへ書き出し、`fsync` 後にリネーム配置する。
 ///
 /// NFS 経由の書き込み途中で障害が発生しても、不完全なファイルが公開名で残らないようにする。
@@ -96,6 +116,18 @@ mod tests {
         assert!(storage_path(Path::new("/storage"), "/secret").is_err());
         assert!(storage_path(Path::new("/storage"), "./secret").is_err());
         assert!(storage_path(Path::new("/storage"), "").is_err());
+
+        // ペア動画キーは同一家族の live カテゴリのみ許可する
+        assert!(
+            validate_paired_video_key("family-a/original/id.heic", "family-a/live/id.mov").is_ok()
+        );
+        assert!(
+            validate_paired_video_key("family-a/original/id.heic", "family-b/live/id.mov").is_err()
+        );
+        assert!(
+            validate_paired_video_key("family-a/original/id.heic", "family-a/original/id.mov")
+                .is_err()
+        );
     }
 
     /// アトミック配置が親ディレクトリを作成して配置し、一時ファイル (.writing) を残さないことを確認する。
