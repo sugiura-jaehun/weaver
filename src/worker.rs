@@ -157,9 +157,19 @@ mod tests {
     /// tsumugi/tests/recovery.sh が pg_stat_activity 上で監視するクエリ先頭プレフィックスを維持していることを確認する。
     #[test]
     fn preserves_recovery_test_sql_prefix_and_retry_constants() {
-        assert!(CLAIM_NEXT_JOB_SQL.starts_with("SELECT id, kind,"));
-        assert!(CLAIM_NEXT_JOB_SQL.contains("FOR UPDATE SKIP LOCKED"));
-        assert_eq!(MAX_CONVERSION_ATTEMPTS, 3);
-        assert!(HEARTBEAT_INTERVAL < Duration::from_secs(45));
+        // Given: hata 側の監視閾値 (45 秒) と復旧テストが期待する SQL 先頭文字列
+        let readiness_window = Duration::from_secs(45);
+        let expected_sql_prefix = "SELECT id, kind,";
+
+        // When: ワーカー定義の SQL 定数およびリトライ・心拍設定値を参照する
+        let claim_sql = CLAIM_NEXT_JOB_SQL;
+        let max_attempts = MAX_CONVERSION_ATTEMPTS;
+        let heartbeat = HEARTBEAT_INTERVAL;
+
+        // Then: リポジトリ横断の監視・行ロック・再試行上限の契約をすべて満たしている
+        assert!(claim_sql.starts_with(expected_sql_prefix));
+        assert!(claim_sql.contains("FOR UPDATE SKIP LOCKED"));
+        assert_eq!(max_attempts, 3);
+        assert!(heartbeat < readiness_window);
     }
 }

@@ -231,24 +231,40 @@ mod tests {
     /// MediaKind の文字列パースが image / video のみ許可することを確認する。
     #[test]
     fn parses_media_kind_strictly() {
-        assert_eq!(MediaKind::try_from("image").unwrap(), MediaKind::Image);
-        assert_eq!(MediaKind::try_from("video").unwrap(), MediaKind::Video);
-        assert!(MediaKind::try_from("audio").is_err());
-        assert!(MediaKind::try_from("").is_err());
+        // Given: 許可されたメディア種別と未知・空文字の入力値
+        let valid_image = "image";
+        let valid_video = "video";
+
+        // When: MediaKind::try_from でそれぞれ変換を試みる
+        let parsed_image = MediaKind::try_from(valid_image).unwrap();
+        let parsed_video = MediaKind::try_from(valid_video).unwrap();
+        let parsed_audio = MediaKind::try_from("audio");
+        let parsed_empty = MediaKind::try_from("");
+
+        // Then: image / video のみ対応する列挙値になり、それ以外はエラーになる
+        assert_eq!(parsed_image, MediaKind::Image);
+        assert_eq!(parsed_video, MediaKind::Video);
+        assert!(parsed_audio.is_err());
+        assert!(parsed_empty.is_err());
     }
 
     /// 変換コマンドがタイムアウト超過時にエラーを返して中断されることを確認する。
     #[tokio::test]
     async fn command_timeout() {
-        let error = run_timed("sleep", &["5"], Duration::from_millis(20))
-            .await
-            .unwrap_err();
+        // Given: 5 秒間スリープする外部コマンドと 20 ミリ秒の短いタイムアウト設定
+        let short_timeout = Duration::from_millis(20);
+
+        // When: タイムアウト付きで外部コマンドを実行する
+        let error = run_timed("sleep", &["5"], short_timeout).await.unwrap_err();
+
+        // Then: タイムアウト超過エラーが返り子プロセスが終了する
         assert!(error.to_string().contains("timed out"));
     }
 
     /// 複数の音声トラックを持つ動画でも先頭トラック (-map 0:a:0?) のみを取り込んで変換できることを確認する。
     #[tokio::test]
     async fn converts_video_with_multiple_audio_streams_using_first_track() -> Result<()> {
+        // Given: 奇数解像度の映像トラックと 2 本の音声トラックを持つ入力動画ファイル
         let timeout = Duration::from_secs(DEFAULT_CONVERSION_TIMEOUT_SECS);
         let base = env::temp_dir().join(format!("weaver-multi-audio-test-{}", std::process::id()));
         let originals = base.join("originals");
@@ -296,11 +312,10 @@ mod tests {
             original_key: "family/original/multi.mov".into(),
             paired_video_key: None,
         };
+
+        // When: convert_media で動画変換を実行し、出力 MP4 の音声ストリームを ffprobe で検査する
         let result = convert_media(&originals, &derived, &work, &media, timeout).await?;
         let output_path = derived.join(&result.processed);
-        assert!(fs::metadata(&output_path).await?.len() > 0);
-
-        // 出力 MP4 の音声トラックが 1 本に正規化されていることを ffprobe で検証する
         let probe = Command::new("ffprobe")
             .args([
                 "-v",
@@ -315,6 +330,9 @@ mod tests {
             ])
             .output()
             .await?;
+
+        // Then: 閲覧用 MP4 が生成され、先頭の AAC 音声トラック 1 本のみに正規化されている
+        assert!(fs::metadata(&output_path).await?.len() > 0);
         assert!(probe.status.success());
         let probe_stdout = String::from_utf8_lossy(&probe.stdout);
         let audio_streams: Vec<_> = probe_stdout
@@ -330,6 +348,7 @@ mod tests {
     // Docker テストターゲット上で本番と同じ ImageMagick / libheif / FFmpeg を使って検証する。
     #[tokio::test]
     async fn converts_all_media_to_separate_storage() -> Result<()> {
+        // Given: PNG / JPEG / HEIC / MOV / Live Photo の各原本ファイルと分離された出力先ディレクトリ
         let timeout = Duration::from_secs(DEFAULT_CONVERSION_TIMEOUT_SECS);
         let base = env::temp_dir().join(format!("weaver-test-{}", std::process::id()));
         let originals = base.join("originals");
@@ -403,7 +422,10 @@ mod tests {
                 paired_video_key: paired.map(str::to_owned),
             };
 
+            // When: 各メディア種別の変換パイプラインを実行する
             let result = convert_media(&originals, &derived, &work, &media, timeout).await?;
+
+            // Then: 原本は 1 バイトも書き換わらず、変換済み成果物のみが derived 側に出力される
             assert_eq!(
                 before,
                 fs::read(originals.join(key)).await?,
@@ -426,16 +448,18 @@ mod tests {
             }
         }
 
+        // Given: ペア動画ファイルが欠損している不正な Live Photo ジョブ
         let bad = Media {
             kind: MediaKind::Image,
             original_key: "family/original/photo.png".into(),
             paired_video_key: Some("family/live/missing.mov".into()),
         };
-        assert!(
-            convert_media(&originals, &derived, &work, &bad, timeout)
-                .await
-                .is_err()
-        );
+
+        // When: 変換パイプラインを実行する
+        let bad_result = convert_media(&originals, &derived, &work, &bad, timeout).await;
+
+        // Then: 中途半端に成功扱いせずエラーを返す
+        assert!(bad_result.is_err());
 
         fs::remove_dir_all(base).await?;
         Ok(())

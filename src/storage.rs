@@ -101,51 +101,53 @@ mod tests {
     /// 正常なキー変換とパストラバーサル・許可外カテゴリの拒否を確認する。
     #[test]
     fn validates_and_builds_storage_keys() {
-        assert_eq!(
-            derived_key("family/original/id.HEIC", "processed", "live.mp4").unwrap(),
-            "family/processed/id.live.mp4"
-        );
-        assert_eq!(
-            derived_key("family/original/id.PNG", "thumbnails", "jpg").unwrap(),
-            "family/thumbnails/id.jpg"
-        );
+        // Given: ストレージルートと正常・異常それぞれのキー入力群
+        let root = Path::new("/storage");
+
+        // When: 変換済みキー生成・物理パス解決・ペア動画キー検証を実行する
+        let live_key = derived_key("family/original/id.HEIC", "processed", "live.mp4").unwrap();
+        let thumb_key = derived_key("family/original/id.PNG", "thumbnails", "jpg").unwrap();
+        let same_family_pair =
+            validate_paired_video_key("family-a/original/id.heic", "family-a/live/id.mov");
+        let cross_family_pair =
+            validate_paired_video_key("family-a/original/id.heic", "family-b/live/id.mov");
+        let wrong_category_pair =
+            validate_paired_video_key("family-a/original/id.heic", "family-a/original/id.mov");
+
+        // Then: 正規のキーのみ変換・許可され、トラバーサルや他家族・異カテゴリ参照はすべて拒否される
+        assert_eq!(live_key, "family/processed/id.live.mp4");
+        assert_eq!(thumb_key, "family/thumbnails/id.jpg");
         assert!(derived_key("../original/id.jpg", "processed", "jpg").is_err());
         assert!(derived_key("family/live/id.mov", "processed", "mp4").is_err());
         assert!(derived_key("family/original", "processed", "jpg").is_err());
-        assert!(storage_path(Path::new("/storage"), "../secret").is_err());
-        assert!(storage_path(Path::new("/storage"), "/secret").is_err());
-        assert!(storage_path(Path::new("/storage"), "./secret").is_err());
-        assert!(storage_path(Path::new("/storage"), "").is_err());
-
-        // ペア動画キーは同一家族の live カテゴリのみ許可する
-        assert!(
-            validate_paired_video_key("family-a/original/id.heic", "family-a/live/id.mov").is_ok()
-        );
-        assert!(
-            validate_paired_video_key("family-a/original/id.heic", "family-b/live/id.mov").is_err()
-        );
-        assert!(
-            validate_paired_video_key("family-a/original/id.heic", "family-a/original/id.mov")
-                .is_err()
-        );
+        assert!(storage_path(root, "../secret").is_err());
+        assert!(storage_path(root, "/secret").is_err());
+        assert!(storage_path(root, "./secret").is_err());
+        assert!(storage_path(root, "").is_err());
+        assert!(same_family_pair.is_ok());
+        assert!(cross_family_pair.is_err());
+        assert!(wrong_category_pair.is_err());
     }
 
     /// アトミック配置が親ディレクトリを作成して配置し、一時ファイル (.writing) を残さないことを確認する。
     #[tokio::test]
     async fn copies_atomically_and_cleans_up_on_error() -> Result<()> {
+        // Given: 変換済みバイト列を持つ一時ソースファイルと未作成のネスト先パス
         let base = env::temp_dir().join(format!("weaver-storage-test-{}", std::process::id()));
         let source = base.join("src.jpg");
         let target = base.join("nested/dir/out.jpg");
+        let failed_target = base.join("nested/dir/failed.jpg");
         fs::create_dir_all(&base).await?;
         fs::write(&source, b"converted-image-bytes").await?;
 
+        // When: 正常ソースと存在しない欠損ソースの双方でアトミック配置を実行する
         copy_atomically(&source, &target).await?;
+        let failed_copy = copy_atomically(&base.join("missing.jpg"), &failed_target).await;
+
+        // Then: 正常時は親ディレクトリごと配置され、成功・失敗いずれでも .writing 一時ファイルが残らない
         assert_eq!(fs::read(&target).await?, b"converted-image-bytes");
         assert!(!base.join("nested/dir/out.jpg.writing").exists());
-
-        // 存在しないソースからのコピーは失敗し、出力先・一時ファイルともに残らない
-        let failed_target = base.join("nested/dir/failed.jpg");
-        assert!(copy_atomically(&base.join("missing.jpg"), &failed_target).await.is_err());
+        assert!(failed_copy.is_err());
         assert!(!failed_target.exists());
         assert!(!base.join("nested/dir/failed.jpg.writing").exists());
 
